@@ -70,7 +70,8 @@
     "@solana-program/compute-budget": "^0.15.0",
     "@solana-program/system": "^0.12.2",
     "@solana/kit": "^6.9.0",
-    "@solana/rpc-spec-types": "^6.9.0"
+    "@solana/rpc-spec-types": "^6.9.0",
+    "@solana/wallet-account-signer": "^6.9.0"
   },
   "devDependencies": {
     "@opentelemetry/api": "^1.9.1",

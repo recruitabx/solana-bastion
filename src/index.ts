@@ -79,7 +79,12 @@ export {
   type JitoRegion,
   type JitoSenderConfig,
 } from './jito';
-export { ENDPOINT_HEALTH_RPC_ERROR_CODES, isIdempotentMethod } from './methods';
+export {
+  ENDPOINT_HEALTH_RPC_ERROR_CODES,
+  isHedgeableMethod,
+  isIdempotentMethod,
+  isRetryableMethod,
+} from './methods';
 export {
   EndpointPool,
   normalizeEndpoint,

@@ -1,17 +1,36 @@
 /**
- * JSON-RPC method classification.
+ * JSON-RPC method classification: what the transport's retry and hedging machinery is allowed
+ * to do with each method.
  *
- * The transport's retry and hedging machinery is only allowed to duplicate requests that are
- * safe to duplicate. Reads are idempotent. `sendTransaction` is NOT retried or hedged at the
- * transport layer: resending is only safe as a rebroadcast of the same signed bytes, which the
- * transaction conductor performs deliberately with lifetime tracking. `requestAirdrop` mutates
- * faucet state and is likewise excluded.
+ * The key insight: at the transport layer every retry resends the SAME payload bytes. For
+ * `sendTransaction` that means the same signed transaction, hence the same signature, and a
+ * signature cannot land twice; failing over a send to another endpoint is therefore safe and
+ * correct. What is NEVER safe to do automatically is re-signing (that creates a different
+ * transaction), and that decision belongs exclusively to the conductor's explicit
+ * `resignOnExpiry` path.
+ *
+ * Hedging (firing concurrent duplicates) is restricted to reads: duplicate concurrent sends
+ * would be harmless but waste rate limits, and duplicate `requestAirdrop` calls would not be
+ * harmless at all.
  */
 
-const NON_IDEMPOTENT_METHODS: ReadonlySet<string> = new Set(['sendTransaction', 'requestAirdrop']);
+/** Methods that may not be retried at all (each call can mutate independent state). */
+const NO_RETRY_METHODS: ReadonlySet<string> = new Set(['requestAirdrop']);
 
+/** Methods that may be retried/failed-over but never raced in parallel. */
+const NO_HEDGE_METHODS: ReadonlySet<string> = new Set(['sendTransaction', 'requestAirdrop']);
+
+export function isRetryableMethod(method: string): boolean {
+  return !NO_RETRY_METHODS.has(method);
+}
+
+export function isHedgeableMethod(method: string): boolean {
+  return !NO_HEDGE_METHODS.has(method);
+}
+
+/** @deprecated kept for API stability; equivalent to {@link isHedgeableMethod}. */
 export function isIdempotentMethod(method: string): boolean {
-  return !NON_IDEMPOTENT_METHODS.has(method);
+  return isHedgeableMethod(method);
 }
 
 /**

@@ -191,17 +191,39 @@ describe('bastion transport: hedging', () => {
   });
 });
 
-describe('bastion transport: sends are single-attempt', () => {
-  it('does not retry sendTransaction at the transport layer', async () => {
+describe('bastion transport: send semantics', () => {
+  it('fails over sendTransaction with the same bytes (same signature, safe by construction)', async () => {
+    const payloads: unknown[] = [];
+    const { transport, counts } = transportOver({
+      a: ({ payload }) => {
+        payloads.push(payload);
+        throw new TypeError('fetch failed');
+      },
+      b: ({ payload }) => {
+        payloads.push(payload);
+        return envelope('landed elsewhere');
+      },
+    });
+    const result = await transport<{ result: string }>({ payload: SEND_TX_PAYLOAD });
+    expect(result.result).toBe('landed elsewhere');
+    expect(counts['a']).toBe(1);
+    expect(counts['b']).toBe(1);
+    // Byte-identical payload on every attempt: this is what makes send failover safe.
+    expect(payloads[0]).toBe(payloads[1]);
+  });
+
+  it('never retries requestAirdrop (single attempt)', async () => {
     const { transport, counts } = transportOver({
       a: () => {
         throw new TypeError('fetch failed');
       },
-      b: () => envelope('would be unsafe to reach'),
+      b: () => envelope('must not be reached'),
     });
-    await expect(transport({ payload: SEND_TX_PAYLOAD })).rejects.toBeInstanceOf(
-      AllEndpointsFailedError,
-    );
+    await expect(
+      transport({
+        payload: { id: 1, jsonrpc: '2.0', method: 'requestAirdrop', params: ['x', 1] },
+      }),
+    ).rejects.toBeInstanceOf(AllEndpointsFailedError);
     expect(counts['a']).toBe(1);
     expect(counts['b']).toBe(0);
   });
@@ -302,7 +324,22 @@ describe('bastion transport: batch payloads', () => {
     expect(result).toHaveLength(2);
   });
 
-  it('treats batches containing sends as non-idempotent', async () => {
+  it('retries batches containing sends but never hedges them', async () => {
+    const { transport, counts } = transportOver(
+      {
+        a: ({ signal }) => delayed(100, envelope('slow'), signal),
+        b: () => [envelope('fast'), envelope('hedge must not fire')],
+      },
+      { hedging: { enabled: true, delayMs: 5 } },
+    );
+    const result = await transport<{ result: string }>({
+      payload: [GET_SLOT_PAYLOAD, SEND_TX_PAYLOAD],
+    });
+    expect(result.result).toBe('slow'); // primary answered; no hedge raced it
+    expect(counts['b']).toBe(0);
+  });
+
+  it('treats batches containing unknown payloads as non-retryable', async () => {
     const { transport, counts } = transportOver({
       a: () => {
         throw new TypeError('fetch failed');
@@ -310,7 +347,7 @@ describe('bastion transport: batch payloads', () => {
       b: () => envelope('unreachable'),
     });
     await expect(
-      transport({ payload: [GET_SLOT_PAYLOAD, SEND_TX_PAYLOAD] }),
+      transport({ payload: [GET_SLOT_PAYLOAD, { weird: true }] }),
     ).rejects.toBeInstanceOf(AllEndpointsFailedError);
     expect(counts['b']).toBe(0);
   });

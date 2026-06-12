@@ -17,7 +17,7 @@ import {
 } from './errors';
 import type { EventBus, FailureKind } from './events';
 import { HttpResponseError, MalformedResponseError } from './http';
-import { isEndpointHealthRpcError, isIdempotentMethod } from './methods';
+import { isEndpointHealthRpcError, isHedgeableMethod, isRetryableMethod } from './methods';
 import type { EndpointPool, EndpointRuntime } from './pool';
 
 export type RetryConfig = Readonly<{
@@ -79,13 +79,18 @@ function methodOfPayload(payload: unknown): string {
   return 'unknown';
 }
 
-function payloadIsIdempotent(payload: unknown, method: string): boolean {
+function payloadAllows(
+  payload: unknown,
+  method: string,
+  classify: (method: string) => boolean,
+): boolean {
   if (method === 'batch' && Array.isArray(payload)) {
-    return payload.every((entry) => payloadIsIdempotent(entry, methodOfPayload(entry)));
+    return payload.every((entry) => payloadAllows(entry, methodOfPayload(entry), classify));
   }
-  // Unknown payload shapes are treated as non-idempotent: never duplicate what we cannot read.
+  // Unknown payload shapes get the most conservative treatment: we never duplicate or retry
+  // what we cannot read.
   if (method === 'unknown') return false;
-  return isIdempotentMethod(method);
+  return classify(method);
 }
 
 function messageOf(error: unknown): string {
@@ -156,7 +161,7 @@ export function createBastionTransport(config: BastionTransportConfig): RpcTrans
     method: string,
     attempt: number,
     hedged: boolean,
-    idempotent: boolean,
+    retryable: boolean,
     attemptsRemain: boolean,
     outerSignal: AbortSignal | undefined,
     timeoutMs: number,
@@ -201,7 +206,7 @@ export function createBastionTransport(config: BastionTransportConfig): RpcTrans
           at: now(),
         });
         const failure = new AttemptFailure('rpc-error', record, envelope);
-        if (idempotent && attemptsRemain) throw failure;
+        if (retryable && attemptsRemain) throw failure;
         // Out of retries (or a send): hand the envelope to kit, which will raise the
         // appropriate SolanaError for the caller.
         return { envelope, retryEnvelopeError: failure };
@@ -293,7 +298,7 @@ export function createBastionTransport(config: BastionTransportConfig): RpcTrans
     payload: unknown,
     method: string,
     attempt: number,
-    idempotent: boolean,
+    retryable: boolean,
     attemptsRemain: boolean,
     outerSignal: AbortSignal | undefined,
     timeoutMs: number,
@@ -345,7 +350,7 @@ export function createBastionTransport(config: BastionTransportConfig): RpcTrans
             method,
             attempt,
             false,
-            idempotent,
+            retryable,
             attemptsRemain,
             primaryAbort.signal,
             timeoutMs,
@@ -371,7 +376,7 @@ export function createBastionTransport(config: BastionTransportConfig): RpcTrans
                 method,
                 attempt,
                 true,
-                idempotent,
+                retryable,
                 attemptsRemain,
                 hedgeAbort.signal,
                 timeoutMs,
@@ -391,10 +396,11 @@ export function createBastionTransport(config: BastionTransportConfig): RpcTrans
   }): Promise<TResponse> {
     const { payload, signal } = transportConfig;
     const method = methodOfPayload(payload);
-    const idempotent = payloadIsIdempotent(payload, method);
-    // Non-idempotent calls get exactly one transport-level attempt: resend safety for
-    // transactions is the conductor's job (same-signature rebroadcast), not the transport's.
-    const maxAttempts = idempotent ? retry.maxAttempts : 1;
+    // Retrying resends the SAME bytes, so even sendTransaction may fail over (same signature
+    // cannot land twice). Hedging fires concurrent duplicates and stays reads-only.
+    const retryable = payloadAllows(payload, method, isRetryableMethod);
+    const hedgeable = payloadAllows(payload, method, isHedgeableMethod);
+    const maxAttempts = retryable ? retry.maxAttempts : 1;
     const deadline = new Deadline(retry.overallDeadlineMs, now);
     const attempts: AttemptRecord[] = [];
     const tried = new Set<number>();
@@ -421,7 +427,7 @@ export function createBastionTransport(config: BastionTransportConfig): RpcTrans
 
       const primary = candidates[0]!;
       const hedge =
-        hedgingEnabled && idempotent && candidates.length > 1 ? candidates[1] : undefined;
+        hedgingEnabled && hedgeable && candidates.length > 1 ? candidates[1] : undefined;
       tried.add(primary.id);
 
       const timeoutMs = Math.min(retry.perAttemptTimeoutMs, Math.max(5, remaining));
@@ -433,7 +439,7 @@ export function createBastionTransport(config: BastionTransportConfig): RpcTrans
           payload,
           method,
           attempt,
-          idempotent,
+          retryable,
           attemptsRemain,
           signal,
           timeoutMs,
@@ -445,7 +451,7 @@ export function createBastionTransport(config: BastionTransportConfig): RpcTrans
         if (signal?.aborted) throw signal.reason ?? error;
         if (!(error instanceof AttemptFailure)) throw error;
         attempts.push(error.record);
-        if (!idempotent) break;
+        if (!retryable) break;
         if (attempt < maxAttempts - 1 && !deadline.exceeded()) {
           const delayMs = fullJitterDelayMs(attempt, backoff, random);
           bus.emit({
