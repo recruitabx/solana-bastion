@@ -81,4 +81,20 @@ describe('JitoSender', () => {
     });
     expect(await sender.tipFloorLamports()).toBe(JITO_MIN_TIP_LAMPORTS);
   });
+
+  it('reads the p50 tip floor and caches it', async () => {
+    const sender = new JitoSender({
+      url: cluster.jito.url,
+      tipFloorUrl: `${cluster.jito.url}/api/v1/bundles/tip_floor`,
+    });
+    // Mock serves landed_tips_50th_percentile = 3e-6 SOL = 3000 lamports.
+    expect(await sender.tipFloorLamports()).toBe(3_000n);
+    expect(await sender.tipFloorLamports()).toBe(3_000n); // cached path
+  });
+
+  it('raises a config error when tip accounts cannot be fetched', async () => {
+    // Point the sender at a regular RPC endpoint: getTipAccounts is not a method there.
+    const sender = new JitoSender({ url: cluster.urls[0]! });
+    await expect(sender.getTipAccounts()).rejects.toThrow(/tip account/i);
+  });
 });

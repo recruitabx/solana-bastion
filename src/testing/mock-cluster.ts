@@ -570,6 +570,16 @@ class JitoServer {
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? '/', this.url);
+    if (request.method === 'GET' && url.pathname.endsWith('/tip_floor')) {
+      // Mirrors Jito's tip floor API shape (SOL-denominated percentiles).
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify([
+          { landed_tips_25th_percentile: 1e-6, landed_tips_50th_percentile: 3e-6 },
+        ]),
+      );
+      return;
+    }
     const body = await readBody(request);
     let parsed: JsonRpcRequest;
     try {

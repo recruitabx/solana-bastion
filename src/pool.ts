@@ -80,13 +80,10 @@ export function normalizeEndpoint(input: EndpointInput): Exclude<EndpointInput, 
 }
 
 function deriveWsUrl(httpUrl: string): string | undefined {
-  try {
-    const url = new URL(httpUrl);
-    url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
-    return url.toString();
-  } catch {
-    return undefined;
-  }
+  const url = new URL(httpUrl); // already validated by the pool constructor
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+  url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
+  return url.toString();
 }
 
 export class EndpointPool {

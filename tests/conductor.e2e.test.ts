@@ -312,4 +312,65 @@ describe('conductor: Jito MEV routing', () => {
       bastion.sendTransaction(instructions, { signer, route: 'jito', ...FAST }),
     ).rejects.toBeInstanceOf(MevProtectionUnavailableError);
   });
+
+  it('mev-strict rebroadcasts travel through Jito only, never RPC', async () => {
+    cluster.ledger.setTransactionPolicy({ landAfterBroadcasts: 3 });
+    const { bastion } = buildBastion();
+    const { signer, instructions } = await memoInstructions();
+    const result = await bastion.sendTransaction(instructions, {
+      signer,
+      route: 'jito',
+      ...FAST,
+    });
+    expect(result.rebroadcasts).toBeGreaterThanOrEqual(2);
+    expect(cluster.jito.stats().sendTransactions).toBeGreaterThanOrEqual(3);
+    // The mock RPC endpoints saw zero sendTransaction calls.
+    const rpcSends = cluster.endpoints
+      .map((e) => e.stats().byMethod['sendTransaction'] ?? 0)
+      .reduce((a, b) => a + b, 0);
+    expect(rpcSends).toBe(0);
+    expect(cluster.ledger.transaction(result.signature)?.viaJito).toBe(true);
+  });
+
+  it('reports rebroadcast failures via events and still lands when the path heals', async () => {
+    cluster.ledger.setTransactionPolicy({ landAfterBroadcasts: 2 });
+    const { bastion, events } = buildBastion();
+    const { signer, instructions } = await memoInstructions();
+    // First rebroadcast attempt fails (engine down), then the engine heals.
+    let failedOnce = false;
+    bastion.on((event) => {
+      if (event.type === 'tx:stage' && event.stage === 'sent' && !failedOnce) {
+        failedOnce = true;
+        cluster.jito.setFailure(503);
+        setTimeout(() => cluster.jito.setFailure(null), 150);
+      }
+    });
+    const result = await bastion.sendTransaction(instructions, {
+      signer,
+      route: 'jito',
+      ...FAST,
+    });
+    expect(result.slot).toBeGreaterThan(0n);
+    const rebroadcastFailures = events.filter(
+      (e) => e.type === 'tx:stage' && e.stage === 'rebroadcast' && e.detail?.startsWith('failed'),
+    );
+    expect(rebroadcastFailures.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("tipLamports: 'auto' uses the live tip floor", async () => {
+    const { bastion } = buildBastion({
+      jito: {
+        url: cluster.jito.url,
+        tipFloorUrl: `${cluster.jito.url}/api/v1/bundles/tip_floor`,
+      },
+    });
+    const { signer, instructions } = await memoInstructions();
+    const result = await bastion.sendTransaction(instructions, {
+      signer,
+      route: 'jito',
+      tipLamports: 'auto',
+      ...FAST,
+    });
+    expect(result.tipLamports).toBe(3_000n); // p50 from the mock tip floor
+  });
 });
