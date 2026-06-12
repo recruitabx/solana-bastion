@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.DS_Store
+examples/wallet-demo/node_modules/
+examples/wallet-demo/dist/

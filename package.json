@@ -1,0 +1,92 @@
+{
+  "name": "solana-bastion",
+  "version": "0.1.0",
+  "description": "Systems-grade RPC and transaction resilience for Solana. Built on @solana/web3.js v2 (now @solana/kit).",
+  "keywords": [
+    "solana",
+    "rpc",
+    "resilience",
+    "web3js",
+    "solana-kit",
+    "jito",
+    "mev",
+    "failover",
+    "observability"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "bastion": "./dist/cli/index.js"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js",
+      "require": "./dist/testing/index.cjs"
+    },
+    "./kit-plugin": {
+      "types": "./dist/kit-plugin.d.ts",
+      "import": "./dist/kit-plugin.js",
+      "require": "./dist/kit-plugin.cjs"
+    },
+    "./wallets": {
+      "types": "./dist/wallets.d.ts",
+      "import": "./dist/wallets.js",
+      "require": "./dist/wallets.cjs"
+    },
+    "./otel": {
+      "types": "./dist/otel.d.ts",
+      "import": "./dist/otel.js",
+      "require": "./dist/otel.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --coverage",
+    "test:watch": "vitest",
+    "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.ts\"",
+    "demo:chaos": "npm run build && node dist/cli/index.js chaos",
+    "doctor": "node dist/cli/index.js doctor",
+    "monitor": "node dist/cli/index.js monitor"
+  },
+  "dependencies": {
+    "@solana-program/compute-budget": "^0.15.0",
+    "@solana-program/system": "^0.12.2",
+    "@solana/kit": "^6.9.0"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "^1.9.1",
+    "@solana-program/memo": "^0.11.1",
+    "@types/node": "^22.15.0",
+    "@vitest/coverage-v8": "^4.1.8",
+    "prettier": "^3.5.0",
+    "tsup": "^8.5.1",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.8"
+  },
+  "peerDependencies": {
+    "@opentelemetry/api": ">=1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentelemetry/api": {
+      "optional": true
+    }
+  }
+}
