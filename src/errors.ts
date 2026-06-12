@@ -99,10 +99,19 @@ export class TransactionFailedError extends BastionError {
   constructor(signature: string, transactionError: unknown) {
     super(
       'TRANSACTION_FAILED',
-      `Transaction ${signature} landed but failed on-chain: ${JSON.stringify(transactionError)}`,
+      `Transaction ${signature} landed but failed on-chain: ${stringifyWithBigInts(transactionError)}`,
     );
     this.signature = signature;
     this.transactionError = transactionError;
+  }
+}
+
+/** RPC error payloads may contain bigints (kit parses all integers as bigint). */
+function stringifyWithBigInts(value: unknown): string {
+  try {
+    return JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
+  } catch {
+    return String(value);
   }
 }
 

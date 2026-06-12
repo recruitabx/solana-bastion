@@ -33,6 +33,9 @@ export type MockTransactionRecord = {
   broadcasts: number;
   viaJito: boolean;
   landedAtSlot: number | undefined;
+  /** The land policy captured when this transaction was first seen (mirrors a real cluster: a
+   * policy change cannot resurrect a transaction whose lifetime already played out). */
+  policy: Required<TransactionLandPolicy>;
 };
 
 type LedgerOptions = Readonly<{
@@ -77,6 +80,8 @@ export type MockJito = {
   /** When set, sendTransaction responds with this HTTP status (or hangs with 'hang'). */
   setFailure(mode: number | 'hang' | null): void;
   stats(): { sendTransactions: number; bundleOnlySends: number };
+  /** The most recent wire transaction (base64) accepted by the block engine. */
+  lastTransactionBase64(): string | undefined;
   readonly tipAccounts: readonly string[];
 };
 
@@ -86,6 +91,8 @@ export type MockLedger = {
   currentBlockhash(): string;
   advanceSlots(count: number): void;
   setTransactionPolicy(policy: TransactionLandPolicy): void;
+  /** Changes the lifetime window reported by getLatestBlockhash from now on. */
+  setValidBlockHeightOffset(offset: number): void;
   transaction(signature: string): MockTransactionRecord | undefined;
   transactionCount(): number;
 };
@@ -122,6 +129,7 @@ class Ledger {
   readonly #random: () => number;
   readonly #transactions = new Map<string, MockTransactionRecord & { landPending?: boolean }>();
   #policy: Required<TransactionLandPolicy>;
+  #validBlockHeightOffset: number;
   #timer: ReturnType<typeof setInterval> | undefined;
 
   constructor(options: LedgerOptions, policy: TransactionLandPolicy) {
@@ -135,6 +143,7 @@ class Ledger {
       seed: options.seed ?? 42,
     };
     this.#policy = this.#resolvePolicy(policy);
+    this.#validBlockHeightOffset = this.#options.validBlockHeightOffset;
     this.#random = createSeededRandom(this.#options.seed);
     this.#slot = 1_000;
     this.#blockhash = base58FromSeed(this.#random);
@@ -176,21 +185,32 @@ class Ledger {
   }
 
   lastValidBlockHeight(): number {
-    return this.blockHeight() + this.#options.validBlockHeightOffset;
+    return this.blockHeight() + this.#validBlockHeightOffset;
+  }
+
+  setValidBlockHeightOffset(offset: number): void {
+    this.#validBlockHeightOffset = offset;
   }
 
   advanceSlots(count: number): void {
     this.#slot += count;
-    if (this.#slot - this.#blockhashRotatedAtSlot >= this.#options.blockhashRotateSlots) {
+    // A real cluster never serves a blockhash beyond its validity window: once
+    // lastValidBlockHeight passes, a fresh getLatestBlockhash returns a NEW hash. So the
+    // rotation period can never exceed the validity offset.
+    const rotateSlots = Math.min(
+      this.#options.blockhashRotateSlots,
+      Math.max(1, this.#validBlockHeightOffset),
+    );
+    if (this.#slot - this.#blockhashRotatedAtSlot >= rotateSlots) {
       this.#blockhash = base58FromSeed(this.#random);
       this.#blockhashRotatedAtSlot = this.#slot;
     }
-    // Land any pending transactions that have met the broadcast threshold.
+    // Land any pending transactions that have met their broadcast threshold.
     for (const tx of this.#transactions.values()) {
       if (
         tx.landedAtSlot === undefined &&
-        !this.#policy.neverLand &&
-        tx.broadcasts >= this.#policy.landAfterBroadcasts
+        !tx.policy.neverLand &&
+        tx.broadcasts >= tx.policy.landAfterBroadcasts
       ) {
         tx.landedAtSlot = this.#slot;
       }
@@ -208,6 +228,7 @@ class Ledger {
         broadcasts: 1,
         viaJito,
         landedAtSlot: undefined,
+        policy: this.#policy,
       });
     }
     // Landing is evaluated on the next slot tick, mirroring how real clusters take >=1 slot.
@@ -225,12 +246,12 @@ class Ledger {
     const tx = this.#transactions.get(signature);
     if (!tx || tx.landedAtSlot === undefined || tx.landedAtSlot > asOfSlot) return null;
     const confirmations = asOfSlot - tx.landedAtSlot;
-    const err = this.#policy.failOnChain ? { InstructionError: [0, { Custom: 1 }] } : null;
+    const err = tx.policy.failOnChain ? { InstructionError: [0, { Custom: 1 }] } : null;
     return {
       confirmationStatus:
         confirmations === 0
           ? 'processed'
-          : confirmations >= this.#policy.finalizeAfterSlots
+          : confirmations >= tx.policy.finalizeAfterSlots
             ? 'finalized'
             : 'confirmed',
       confirmations: confirmations === 0 ? 0 : confirmations,
@@ -500,6 +521,7 @@ class JitoServer {
   readonly tipAccounts: readonly string[];
   #sendTransactions = 0;
   #bundleOnlySends = 0;
+  #lastWire: string | undefined;
 
   constructor(ledger: Ledger, seed: number) {
     this.#ledger = ledger;
@@ -534,6 +556,10 @@ class JitoServer {
 
   stats(): { sendTransactions: number; bundleOnlySends: number } {
     return { bundleOnlySends: this.#bundleOnlySends, sendTransactions: this.#sendTransactions };
+  }
+
+  lastTransactionBase64(): string | undefined {
+    return this.#lastWire;
   }
 
   async close(): Promise<void> {
@@ -572,6 +598,7 @@ class JitoServer {
       this.#sendTransactions += 1;
       if (url.searchParams.get('bundleOnly') === 'true') this.#bundleOnlySends += 1;
       const wire = (parsed.params ?? [])[0] as string;
+      this.#lastWire = wire;
       try {
         const signature = signatureOfWireTransactionBase64(wire);
         this.#ledger.registerBroadcast(signature, true);
@@ -626,6 +653,7 @@ export async function createMockCluster(options: MockClusterOptions = {}): Promi
       },
       setFailure: (mode) => jito.setFailure(mode),
       stats: () => jito.stats(),
+      lastTransactionBase64: () => jito.lastTransactionBase64(),
       tipAccounts: jito.tipAccounts,
     },
     ledger: {
@@ -634,6 +662,7 @@ export async function createMockCluster(options: MockClusterOptions = {}): Promi
       currentBlockhash: () => ledger.currentBlockhash(),
       advanceSlots: (count) => ledger.advanceSlots(count),
       setTransactionPolicy: (policy) => ledger.setPolicy(policy),
+      setValidBlockHeightOffset: (offset) => ledger.setValidBlockHeightOffset(offset),
       transaction: (signature) => ledger.transaction(signature),
       transactionCount: () => ledger.transactionCount(),
     },
