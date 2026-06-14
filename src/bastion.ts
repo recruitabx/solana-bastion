@@ -150,6 +150,9 @@ export function createBastion(config: BastionConfig): Bastion {
   const subscriptionsEnabled = config.subscriptions ?? true;
   const conductor = new TransactionConductor({
     rpc: rpc as unknown as ConstructorParameters<typeof TransactionConductor>[0]['rpc'],
+    nonceRpc: rpc as unknown as NonNullable<
+      ConstructorParameters<typeof TransactionConductor>[0]['nonceRpc']
+    >,
     estimationRpc: rpc as unknown as ConstructorParameters<
       typeof TransactionConductor
     >[0]['estimationRpc'],

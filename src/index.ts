@@ -86,6 +86,13 @@ export {
   isRetryableMethod,
 } from './methods';
 export {
+  assertIsTransactionMessageWithDurableNonceLifetime,
+  fetchDurableNonce,
+  isTransactionMessageWithDurableNonceLifetime,
+  setTransactionMessageLifetimeUsingDurableNonce,
+  type NonceAccountRpc,
+} from './nonce';
+export {
   EndpointPool,
   normalizeEndpoint,
   type EndpointInput,

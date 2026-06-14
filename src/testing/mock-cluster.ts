@@ -12,7 +12,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 
-import { getBase58Decoder } from '@solana/kit';
+import { getBase58Decoder, getBase58Encoder } from '@solana/kit';
 
 import { createSeededRandom, type EndpointStats, type FaultProfile } from './scenario';
 
@@ -33,9 +33,12 @@ export type MockTransactionRecord = {
   broadcasts: number;
   viaJito: boolean;
   landedAtSlot: number | undefined;
-  /** The land policy captured when this transaction was first seen (mirrors a real cluster: a
-   * policy change cannot resurrect a transaction whose lifetime already played out). */
-  policy: Required<TransactionLandPolicy>;
+  /**
+   * Block height past which this transaction can no longer land. Set from the lifetime window
+   * for blockhash transactions; `undefined` for durable-nonce transactions, which never expire
+   * on height - the property-accurate distinction that makes the durable-nonce demo real.
+   */
+  expiresAtHeight: number | undefined;
 };
 
 type LedgerOptions = Readonly<{
@@ -95,6 +98,14 @@ export type MockLedger = {
   setValidBlockHeightOffset(offset: number): void;
   transaction(signature: string): MockTransactionRecord | undefined;
   transactionCount(): number;
+  /**
+   * Creates a durable nonce account at a deterministic address derived from `seed`, so
+   * durable-nonce sends can be exercised end-to-end. Returns the account address and its
+   * initial nonce value.
+   */
+  createNonceAccount(seed?: number): { address: string; nonce: string };
+  /** The current durable nonce value of a registered nonce account, if any. */
+  nonceValue(address: string): string | undefined;
 };
 
 export type MockCluster = {
@@ -121,6 +132,21 @@ function base58FromSeed(random: () => number): string {
   return getBase58Decoder().decode(bytes);
 }
 
+/**
+ * Encodes a System-program nonce account (current version) holding `nonceValue`, as base64.
+ * Layout: version u32 | state u32 | authority(32) | durableNonce(32) | feeCalculator u64.
+ */
+function encodeNonceAccount(authority: string, nonceValue: string): string {
+  const bytes = new Uint8Array(80);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 1, true); // version: Current
+  view.setUint32(4, 1, true); // state: Initialized
+  bytes.set(getBase58Encoder().encode(authority).subarray(0, 32), 8);
+  bytes.set(getBase58Encoder().encode(nonceValue).subarray(0, 32), 40);
+  view.setBigUint64(72, 5000n, true); // feeCalculator.lamportsPerSignature
+  return Buffer.from(bytes).toString('base64');
+}
+
 class Ledger {
   #slot: number;
   #blockhash: string;
@@ -128,6 +154,7 @@ class Ledger {
   readonly #options: Required<LedgerOptions>;
   readonly #random: () => number;
   readonly #transactions = new Map<string, MockTransactionRecord & { landPending?: boolean }>();
+  readonly #nonceAccounts = new Map<string, { authority: string; nonce: string }>();
   #policy: Required<TransactionLandPolicy>;
   #validBlockHeightOffset: number;
   #timer: ReturnType<typeof setInterval> | undefined;
@@ -205,19 +232,24 @@ class Ledger {
       this.#blockhash = base58FromSeed(this.#random);
       this.#blockhashRotatedAtSlot = this.#slot;
     }
-    // Land any pending transactions that have met their broadcast threshold.
+    // Land any pending transactions that have met their broadcast threshold and have not yet
+    // expired. A blockhash transaction past its `expiresAtHeight` can never land - even if the
+    // network recovers - exactly as on-chain. A durable-nonce transaction has no expiry, so it
+    // lands as soon as the congestion (neverLand) clears.
     for (const tx of this.#transactions.values()) {
+      const expired = tx.expiresAtHeight !== undefined && this.blockHeight() > tx.expiresAtHeight;
       if (
         tx.landedAtSlot === undefined &&
-        !tx.policy.neverLand &&
-        tx.broadcasts >= tx.policy.landAfterBroadcasts
+        !this.#policy.neverLand &&
+        tx.broadcasts >= this.#policy.landAfterBroadcasts &&
+        !expired
       ) {
         tx.landedAtSlot = this.#slot;
       }
     }
   }
 
-  registerBroadcast(signature: string, viaJito: boolean): void {
+  registerBroadcast(signature: string, viaJito: boolean, durableNonce: boolean): void {
     const existing = this.#transactions.get(signature);
     if (existing) {
       existing.broadcasts += 1;
@@ -228,7 +260,7 @@ class Ledger {
         broadcasts: 1,
         viaJito,
         landedAtSlot: undefined,
-        policy: this.#policy,
+        expiresAtHeight: durableNonce ? undefined : this.lastValidBlockHeight(),
       });
     }
     // Landing is evaluated on the next slot tick, mirroring how real clusters take >=1 slot.
@@ -236,6 +268,25 @@ class Ledger {
 
   transaction(signature: string): MockTransactionRecord | undefined {
     return this.#transactions.get(signature);
+  }
+
+  createNonceAccount(seed = 1): { address: string; nonce: string } {
+    const rng = createSeededRandom(this.#options.seed ^ (seed * 104729));
+    const address = base58FromSeed(rng);
+    const authority = base58FromSeed(rng);
+    const nonce = base58FromSeed(rng);
+    this.#nonceAccounts.set(address, { authority, nonce });
+    return { address, nonce };
+  }
+
+  nonceValue(address: string): string | undefined {
+    return this.#nonceAccounts.get(address)?.nonce;
+  }
+
+  /** The base64-encoded account data for a nonce account, or null if it is not one. */
+  accountInfoBase64(address: string): string | null {
+    const account = this.#nonceAccounts.get(address);
+    return account ? encodeNonceAccount(account.authority, account.nonce) : null;
   }
 
   transactionCount(): number {
@@ -246,12 +297,12 @@ class Ledger {
     const tx = this.#transactions.get(signature);
     if (!tx || tx.landedAtSlot === undefined || tx.landedAtSlot > asOfSlot) return null;
     const confirmations = asOfSlot - tx.landedAtSlot;
-    const err = tx.policy.failOnChain ? { InstructionError: [0, { Custom: 1 }] } : null;
+    const err = this.#policy.failOnChain ? { InstructionError: [0, { Custom: 1 }] } : null;
     return {
       confirmationStatus:
         confirmations === 0
           ? 'processed'
-          : confirmations >= tx.policy.finalizeAfterSlots
+          : confirmations >= this.#policy.finalizeAfterSlots
             ? 'finalized'
             : 'confirmed',
       confirmations: confirmations === 0 ? 0 : confirmations,
@@ -274,6 +325,70 @@ export function signatureOfWireTransactionBase64(wireBase64: string): string {
     throw new Error('Unsupported or unsigned wire transaction');
   }
   return getBase58Decoder().decode(bytes.subarray(1, 65));
+}
+
+const SYSTEM_PROGRAM_ADDRESS_STR = '11111111111111111111111111111111';
+
+/** Reads a shortvec (compact-u16) at `offset`, returning [value, nextOffset]. */
+function readShortvec(bytes: Uint8Array, offset: number): [number, number] {
+  let value = 0;
+  let shift = 0;
+  let o = offset;
+  for (;;) {
+    const byte = bytes[o++] ?? 0;
+    value |= (byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) break;
+    shift += 7;
+  }
+  return [value, o];
+}
+
+/**
+ * Returns true if the first instruction of a wire transaction is a System-program
+ * AdvanceNonceAccount instruction - i.e. the transaction has a durable-nonce lifetime. Parses
+ * just enough of the compiled message to reach instruction 0. Best-effort: any parse problem
+ * is treated as "not a nonce transaction".
+ */
+export function isDurableNonceWire(wireBase64: string): boolean {
+  try {
+    const bytes = new Uint8Array(Buffer.from(wireBase64, 'base64'));
+    let [sigCount, o] = readShortvec(bytes, 0);
+    o += sigCount * 64;
+    if ((bytes[o] ?? 0) & 0x80) o += 1; // v0 message version prefix
+    o += 3; // message header (3 bytes)
+    let acctCount: number;
+    [acctCount, o] = readShortvec(bytes, o);
+    const accountStarts: number[] = [];
+    for (let i = 0; i < acctCount; i++) {
+      accountStarts.push(o);
+      o += 32;
+    }
+    o += 32; // recent blockhash / nonce
+    let ixCount: number;
+    [ixCount, o] = readShortvec(bytes, o);
+    if (ixCount === 0) return false;
+    const programIdIndex = bytes[o++] ?? 0;
+    let acctIdxCount: number;
+    [acctIdxCount, o] = readShortvec(bytes, o);
+    o += acctIdxCount;
+    let dataLen: number;
+    [dataLen, o] = readShortvec(bytes, o);
+    const programStart = accountStarts[programIdIndex];
+    if (programStart === undefined || dataLen < 4) return false;
+    const programAddress = getBase58Decoder().decode(
+      bytes.subarray(programStart, programStart + 32),
+    );
+    // AdvanceNonceAccount is System-program instruction index 4 (u32 little-endian).
+    return (
+      programAddress === SYSTEM_PROGRAM_ADDRESS_STR &&
+      bytes[o] === 4 &&
+      bytes[o + 1] === 0 &&
+      bytes[o + 2] === 0 &&
+      bytes[o + 3] === 0
+    );
+  } catch {
+    return false;
+  }
 }
 
 type JsonRpcRequest = { id: unknown; jsonrpc: string; method: string; params?: unknown[] };
@@ -465,7 +580,7 @@ class EndpointServer {
         const wire = params[0] as string;
         try {
           const signature = signatureOfWireTransactionBase64(wire);
-          this.#ledger.registerBroadcast(signature, false);
+          this.#ledger.registerBroadcast(signature, false, isDurableNonceWire(wire));
           return rpcResult(request.id, signature);
         } catch (error) {
           return rpcError(request.id, -32602, `Invalid transaction: ${String(error)}`);
@@ -497,6 +612,24 @@ class EndpointServer {
         return rpcResult(request.id, {
           priorityFeeEstimate: this.#ledger.options.priorityFeeEstimate,
         });
+      case 'getAccountInfo': {
+        const accountAddress = params[0] as string;
+        const data = this.#ledger.accountInfoBase64(accountAddress);
+        return rpcResult(request.id, {
+          context,
+          value:
+            data === null
+              ? null
+              : {
+                  data: [data, 'base64'],
+                  executable: false,
+                  lamports: 1_447_680,
+                  owner: '11111111111111111111111111111111',
+                  rentEpoch: 0,
+                  space: 80,
+                },
+        });
+      }
       case 'getEpochInfo':
         return rpcResult(request.id, {
           absoluteSlot: slot,
@@ -608,7 +741,7 @@ class JitoServer {
       this.#lastWire = wire;
       try {
         const signature = signatureOfWireTransactionBase64(wire);
-        this.#ledger.registerBroadcast(signature, true);
+        this.#ledger.registerBroadcast(signature, true, isDurableNonceWire(wire));
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify(rpcResult(parsed.id, signature)));
       } catch (error) {
@@ -670,6 +803,8 @@ export async function createMockCluster(options: MockClusterOptions = {}): Promi
       advanceSlots: (count) => ledger.advanceSlots(count),
       setTransactionPolicy: (policy) => ledger.setPolicy(policy),
       setValidBlockHeightOffset: (offset) => ledger.setValidBlockHeightOffset(offset),
+      createNonceAccount: (seed) => ledger.createNonceAccount(seed),
+      nonceValue: (address) => ledger.nonceValue(address),
       transaction: (signature) => ledger.transaction(signature),
       transactionCount: () => ledger.transactionCount(),
     },

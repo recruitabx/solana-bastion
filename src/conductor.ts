@@ -24,6 +24,8 @@ import {
   type Commitment,
   type Instruction,
   type Signature,
+  type TransactionMessage,
+  type TransactionMessageWithFeePayer,
   type TransactionSigner,
 } from '@solana/kit';
 import {
@@ -33,7 +35,11 @@ import {
 import { getTransferSolInstruction } from '@solana-program/system';
 
 import type { EventBus } from './events';
-import { MevProtectionUnavailableError, TransactionExpiredError } from './errors';
+import {
+  BastionConfigError,
+  MevProtectionUnavailableError,
+  TransactionExpiredError,
+} from './errors';
 import {
   capPriceToLamportBudget,
   clampMicroLamports,
@@ -42,6 +48,11 @@ import {
 } from './fees';
 import { JITO_MIN_TIP_LAMPORTS, type JitoSender } from './jito';
 import { watchConfirmation, type ConfirmationRpc } from './confirm';
+import {
+  fetchDurableNonce,
+  setTransactionMessageLifetimeUsingDurableNonce,
+  type NonceAccountRpc,
+} from './nonce';
 
 export const MAX_COMPUTE_UNIT_LIMIT = 1_400_000;
 
@@ -86,9 +97,18 @@ export type SendOptions = Readonly<{
   /**
    * When the blockhash expires before landing, automatically rebuild with a fresh blockhash,
    * re-sign, and resend (up to 2 more lifetimes). Safe: a new transaction is only created after
-   * the previous one is provably un-landable. Default false.
+   * the previous one is provably un-landable. Default false. Ignored for durable-nonce sends
+   * (which never expire). Default false.
    */
   resignOnExpiry?: boolean;
+  /**
+   * Use a durable nonce instead of a recent blockhash for this transaction's lifetime. The
+   * transaction never expires on block height: Bastion rebroadcasts the identical signed bytes
+   * until it lands, for as long as the nonce stays valid, and exactly one copy can ever land.
+   * The nonce authority must be the fee payer (`signer`). The nonce account must already exist
+   * (create it once with `solana create-nonce-account`).
+   */
+  durableNonce?: Readonly<{ nonceAccountAddress: Address }>;
   skipPreflight?: boolean;
   abortSignal?: AbortSignal;
   pollIntervalMs?: number;
@@ -101,6 +121,8 @@ export type SendResult = Readonly<{
   commitment: Commitment;
   /** How the transaction was actually delivered. */
   deliveredVia: 'rpc' | 'jito' | 'jito-fallback-rpc';
+  /** Which lifetime model carried the transaction. */
+  lifetime: 'blockhash' | 'durable-nonce';
   computeUnitLimit: number;
   computeUnitPriceMicroLamports: bigint;
   tipLamports: bigint | undefined;
@@ -133,6 +155,8 @@ export type ConductorRpc = ConfirmationRpc &
 
 export type ConductorConfig = Readonly<{
   rpc: ConductorRpc;
+  /** The same RPC, typed for reading nonce accounts (durable-nonce sends only). */
+  nonceRpc?: NonceAccountRpc;
   /** The same RPC, typed for kit's CU estimator. (Both are Bastion's resilient RPC object.) */
   estimationRpc: Parameters<typeof estimateComputeUnitLimitFactory>[0]['rpc'];
   feeOracle: FeeOracle;
@@ -141,6 +165,8 @@ export type ConductorConfig = Readonly<{
   defaultCommitment?: Commitment;
   feeClamps?: Readonly<{ min?: bigint; max?: bigint }>;
   dontFrontAccount?: Address;
+  /** Safety cap for durable-nonce confirmation when the caller passes no abortSignal. Default 120s. */
+  durableNonceConfirmationTimeoutMs?: number;
   /** Optional WS acceleration hook; never load-bearing. */
   wsConfirmationFactory?:
     | ((
@@ -158,6 +184,18 @@ function randomTxId(random: () => number): string {
     .toString(16)
     .padStart(8, '0');
 }
+
+/**
+ * A resolved lifetime: a function that stamps it onto a fee-payer-bearing message, plus the
+ * block height at which the transaction expires (undefined for durable nonce, which never does).
+ * Both lifetime helpers return this exact shape so the caller's `pipe` keeps clean inference.
+ */
+type LifetimeApplication = Readonly<{
+  apply: <TMessage extends TransactionMessage & TransactionMessageWithFeePayer>(
+    message: TMessage,
+  ) => TMessage;
+  lastValidBlockHeight: bigint | undefined;
+}>;
 
 export class TransactionConductor {
   readonly #config: ConductorConfig;
@@ -186,13 +224,18 @@ export class TransactionConductor {
     const commitment = options.commitment ?? this.#config.defaultCommitment ?? 'confirmed';
     const route = options.route ?? 'rpc';
     const useJito = route !== 'rpc';
+    const useDurableNonce = options.durableNonce !== undefined;
     const abortSignal = options.abortSignal;
-    const maxSignings = options.resignOnExpiry ? 3 : 1;
+    // Durable-nonce transactions never expire, so re-signing is both unnecessary and unsafe.
+    const maxSignings = options.resignOnExpiry && !useDurableNonce ? 3 : 1;
 
     if (useJito && !this.#config.jito) {
       throw new MevProtectionUnavailableError(
         'no Jito sender configured (set jito: {} in createBastion config)',
       );
+    }
+    if (useDurableNonce && !this.#config.nonceRpc) {
+      throw new BastionConfigError('durable-nonce sends require an RPC that can read accounts');
     }
 
     let lastExpiry: TransactionExpiredError | undefined;
@@ -227,20 +270,19 @@ export class TransactionConductor {
         allInstructions = [...instructions, guarded];
       }
 
-      // ---- Build + lifetime --------------------------------------------------------------
-      const latest = await this.#config.rpc
-        .getLatestBlockhash({ commitment })
-        .send(abortSignal ? { abortSignal } : undefined);
-      const lastValidBlockHeight = latest.value.lastValidBlockHeight;
-      const baseMessage = pipe(
+      // ---- Lifetime: durable nonce (no expiry) or recent blockhash ----------------------
+      const applyLifetime = useDurableNonce
+        ? await this.#durableNonceLifetime(options, abortSignal)
+        : await this.#blockhashLifetime(commitment, abortSignal);
+      const lastValidBlockHeight = applyLifetime.lastValidBlockHeight;
+
+      // For CU estimation we need a fully-lifetimed message (durable nonce adds the advance-nonce
+      // instruction, which the simulation must account for).
+      const estimateMessage = pipe(
         createTransactionMessage({ version: 0 }),
         (message) => setTransactionMessageFeePayerSigner(options.signer, message),
         (message) => appendTransactionMessageInstructions(allInstructions, message),
-        (message) =>
-          setTransactionMessageLifetimeUsingBlockhash(
-            latest.value as Parameters<typeof setTransactionMessageLifetimeUsingBlockhash>[0],
-            message,
-          ),
+        applyLifetime.apply,
       );
       bus.emit({ type: 'tx:stage', stage: 'built', txId, at: this.#now() });
 
@@ -250,7 +292,7 @@ export class TransactionConductor {
         computeUnitLimit = options.computeUnitLimit;
       } else {
         const margin = options.computeUnitMargin ?? 1.15;
-        const estimated = await this.#estimateComputeUnits(baseMessage, {
+        const estimated = await this.#estimateComputeUnits(estimateMessage, {
           ...(abortSignal ? { abortSignal } : {}),
         });
         computeUnitLimit = Math.min(MAX_COMPUTE_UNIT_LIMIT, Math.ceil(estimated * margin));
@@ -285,12 +327,23 @@ export class TransactionConductor {
       }
 
       // ---- Sign ---------------------------------------------------------------------------
-      const finalMessage = prependTransactionMessageInstructions(
-        [
-          getSetComputeUnitLimitInstruction({ units: computeUnitLimit }),
-          getSetComputeUnitPriceInstruction({ microLamports: priceMicroLamports }),
-        ],
-        baseMessage,
+      // Compute-budget instructions go into the user-instruction list, BEFORE the lifetime is
+      // applied. For durable nonce this matters: applyLifetime prepends the advance-nonce
+      // instruction, which the runtime requires to be at index 0 - so it must wrap a message
+      // that already contains the compute-budget instructions, not the other way around.
+      const finalMessage = pipe(
+        createTransactionMessage({ version: 0 }),
+        (message) => setTransactionMessageFeePayerSigner(options.signer, message),
+        (message) =>
+          appendTransactionMessageInstructions(
+            [
+              getSetComputeUnitLimitInstruction({ units: computeUnitLimit }),
+              getSetComputeUnitPriceInstruction({ microLamports: priceMicroLamports }),
+              ...allInstructions,
+            ],
+            message,
+          ),
+        applyLifetime.apply,
       );
       const signed = await signTransactionMessageWithSigners(finalMessage);
       assertIsSendableTransaction(signed);
@@ -316,6 +369,7 @@ export class TransactionConductor {
           computeUnitPriceMicroLamports: priceMicroLamports,
           deliveredVia: outcome.deliveredVia,
           durationMs: this.#now() - startedAt,
+          lifetime: useDurableNonce ? 'durable-nonce' : 'blockhash',
           rebroadcasts: outcome.rebroadcasts,
           signature,
           signings: signing,
@@ -359,10 +413,57 @@ export class TransactionConductor {
     throw lastExpiry ?? new Error('unreachable');
   }
 
+  /** Recent-blockhash lifetime: fetches a blockhash and returns its expiry block height. */
+  async #blockhashLifetime(
+    commitment: Commitment,
+    abortSignal: AbortSignal | undefined,
+  ): Promise<LifetimeApplication> {
+    const latest = await this.#config.rpc
+      .getLatestBlockhash({ commitment })
+      .send(abortSignal ? { abortSignal } : undefined);
+    const lifetime = latest.value as Parameters<
+      typeof setTransactionMessageLifetimeUsingBlockhash
+    >[0];
+    return {
+      apply: <TMessage extends TransactionMessage & TransactionMessageWithFeePayer>(
+        message: TMessage,
+      ): TMessage =>
+        setTransactionMessageLifetimeUsingBlockhash(lifetime, message) as unknown as TMessage,
+      lastValidBlockHeight: latest.value.lastValidBlockHeight,
+    };
+  }
+
+  /** Durable-nonce lifetime: reads the current nonce and prepends the advance-nonce instruction. */
+  async #durableNonceLifetime(
+    options: SendOptions,
+    abortSignal: AbortSignal | undefined,
+  ): Promise<LifetimeApplication> {
+    const nonceAccountAddress = options.durableNonce!.nonceAccountAddress;
+    const nonceValue = await fetchDurableNonce(
+      this.#config.nonceRpc!,
+      nonceAccountAddress,
+      abortSignal ? { abortSignal } : {},
+    );
+    const nonce = nonceValue as Parameters<
+      typeof setTransactionMessageLifetimeUsingDurableNonce
+    >[0]['nonce'];
+    const nonceAuthorityAddress = options.signer.address;
+    return {
+      apply: <TMessage extends TransactionMessage & TransactionMessageWithFeePayer>(
+        message: TMessage,
+      ): TMessage =>
+        setTransactionMessageLifetimeUsingDurableNonce(
+          { nonce, nonceAccountAddress, nonceAuthorityAddress },
+          message,
+        ) as unknown as TMessage,
+      lastValidBlockHeight: undefined,
+    };
+  }
+
   async #sendAndConfirm(context: {
     abortSignal: AbortSignal | undefined;
     commitment: Commitment;
-    lastValidBlockHeight: bigint;
+    lastValidBlockHeight: bigint | undefined;
     options: SendOptions;
     route: TransactionRoute;
     signature: Signature;
@@ -373,7 +474,13 @@ export class TransactionConductor {
       context;
     const bus = this.#config.bus;
     const rpc = this.#config.rpc;
-    const sendOptions = abortSignal ? { abortSignal } : undefined;
+    // Durable-nonce confirmation has no block-height clock, so guard it with a deadline unless
+    // the caller supplies their own abort signal.
+    const effectiveAbortSignal =
+      lastValidBlockHeight === undefined && !abortSignal
+        ? AbortSignal.timeout(this.#config.durableNonceConfirmationTimeoutMs ?? 120_000)
+        : abortSignal;
+    const sendOptions = effectiveAbortSignal ? { abortSignal: effectiveAbortSignal } : undefined;
 
     const sendViaRpc = async (): Promise<void> => {
       await rpc
@@ -395,7 +502,7 @@ export class TransactionConductor {
       try {
         await jito.sendTransaction(wire, {
           ...(options.revertProtection ? { revertProtection: true } : {}),
-          ...(abortSignal ? { abortSignal } : {}),
+          ...(effectiveAbortSignal ? { abortSignal: effectiveAbortSignal } : {}),
         });
         deliveredVia = 'jito';
         bus.emit({ type: 'jito', phase: 'sent', at: this.#now() });
@@ -428,7 +535,7 @@ export class TransactionConductor {
         ? async () => {
             await this.#config.jito!.sendTransaction(wire, {
               ...(options.revertProtection ? { revertProtection: true } : {}),
-              ...(abortSignal ? { abortSignal } : {}),
+              ...(effectiveAbortSignal ? { abortSignal: effectiveAbortSignal } : {}),
             });
           }
         : sendViaRpc;
@@ -436,11 +543,11 @@ export class TransactionConductor {
     const wsConfirmation = this.#config.wsConfirmationFactory?.(
       signature,
       commitment,
-      abortSignal ?? new AbortController().signal,
+      effectiveAbortSignal ?? new AbortController().signal,
     );
 
     const outcome = await watchConfirmation({
-      abortSignal,
+      ...(effectiveAbortSignal ? { abortSignal: effectiveAbortSignal } : {}),
       commitment,
       lastValidBlockHeight,
       onRebroadcast: () =>

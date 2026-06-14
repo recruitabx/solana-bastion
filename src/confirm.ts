@@ -44,7 +44,12 @@ export type ConfirmationRpc = Readonly<{
 export type WatchConfirmationParams = Readonly<{
   rpc: ConfirmationRpc;
   signature: Signature;
-  lastValidBlockHeight: bigint;
+  /**
+   * Block height past which a blockhash-lifetime transaction can no longer land. Omit for
+   * durable-nonce transactions, which never expire on block height - termination then comes
+   * from confirmation, an on-chain failure, or the caller's `abortSignal`.
+   */
+  lastValidBlockHeight?: bigint | undefined;
   commitment: Commitment;
   /** Re-send the same signed bytes. Errors are reported, never fatal (the next tick retries). */
   rebroadcast?: (() => Promise<void>) | undefined;
@@ -128,12 +133,17 @@ export async function watchConfirmation(
     const confirmed = await statusCheck();
     if (confirmed) return confirmed;
 
-    const blockHeight = await rpc.getBlockHeight({ commitment: 'confirmed' }).send(sendOptions);
-    if (blockHeight > lastValidBlockHeight) {
-      // Grace pass: statuses can trail block height; look one last time before declaring death.
-      const lastChance = await statusCheck();
-      if (lastChance) return lastChance;
-      throw new TransactionExpiredError(signature, lastValidBlockHeight);
+    // Blockhash lifetime: expire once height passes the last valid block. Durable nonce
+    // transactions pass no `lastValidBlockHeight` and skip this entirely - they stay landable
+    // until the nonce advances (i.e. until our own transaction lands).
+    if (lastValidBlockHeight !== undefined) {
+      const blockHeight = await rpc.getBlockHeight({ commitment: 'confirmed' }).send(sendOptions);
+      if (blockHeight > lastValidBlockHeight) {
+        // Grace pass: statuses can trail block height; look once more before declaring death.
+        const lastChance = await statusCheck();
+        if (lastChance) return lastChance;
+        throw new TransactionExpiredError(signature, lastValidBlockHeight);
+      }
     }
 
     if (rebroadcast && now() - lastBroadcastAt >= rebroadcastIntervalMs) {
