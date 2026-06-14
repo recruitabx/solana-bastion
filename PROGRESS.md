@@ -5,15 +5,15 @@ Living checklist + decision log. Spec: `../fable-prompt.md`. Deadline: 2026-06-1
 ## Phases
 
 - [x] Phase 0 - Recon & scaffold (Node 22.2, kit 6.9.0, name `solana-bastion` available)
-- [ ] Phase 1 - Mock cluster / testing harness (`solana-bastion/testing`)
-- [ ] Phase 2 - Endpoint pool + resilient transport
-- [ ] Phase 3 - Confirmation engine (polling-first, WS acceleration)
-- [ ] Phase 4 - Transaction conductor + fee oracles
-- [ ] Phase 5 - Jito routing with RPC fallback
-- [ ] Phase 6 - Kit v6 plugin + wallet bridges + wallet demo
-- [ ] Phase 7 - OpenTelemetry adapter + observability example
-- [ ] Phase 8 - Diagnostics CLI (doctor / monitor / chaos) + demo:chaos
-- [ ] Phase 9 - Hardening: coverage >=90%, flake check x3, README/SUBMISSION, fresh-clone dry run
+- [x] Phase 1 - Mock cluster / testing harness (`solana-bastion/testing`)
+- [x] Phase 2 - Endpoint pool + resilient transport
+- [x] Phase 3 - Confirmation engine (polling-first, WS acceleration)
+- [x] Phase 4 - Transaction conductor + fee oracles
+- [x] Phase 5 - Jito routing with RPC fallback
+- [x] Phase 6 - Kit v6 plugin + wallet bridges + wallet demo
+- [x] Phase 7 - OpenTelemetry adapter + observability example
+- [x] Phase 8 - Diagnostics CLI (doctor / monitor / chaos) + demo:chaos
+- [ ] Phase 9 - Hardening: coverage >=90%, flake check x3, README/SUBMISSION, fresh-clone dry run (in progress)
 
 ## Decisions / deviations from spec
 

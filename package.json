@@ -60,11 +60,12 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
+    "coverage:check": "node scripts/coverage-summary.mjs",
     "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.ts\"",
     "demo:chaos": "npm run build && node dist/cli/index.js chaos",
-    "doctor": "node dist/cli/index.js doctor",
-    "monitor": "node dist/cli/index.js monitor"
+    "doctor": "npm run build && node dist/cli/index.js doctor",
+    "monitor": "npm run build && node dist/cli/index.js monitor"
   },
   "dependencies": {
     "@solana-program/compute-budget": "^0.15.0",

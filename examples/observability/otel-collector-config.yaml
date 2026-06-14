@@ -1,0 +1,48 @@
+# OpenTelemetry Collector config for the keyless Bastion observability demo.
+#
+# Receives OTLP (the protocol instrumentBastion -> OTel SDK emits), then fans out to two
+# keyless exporters:
+#   - debug:      prints every metric and span to the collector's stdout (watch it live)
+#   - prometheus: scrape endpoint at http://localhost:8889/metrics
+#
+# The commented `datadog` exporter shows the one-line addition for teams with a DD_API_KEY.
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  batch:
+    timeout: 2s
+
+exporters:
+  debug:
+    verbosity: detailed
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # Bastion metric names use dots; expose them Prometheus-style.
+    resource_to_telemetry_conversion:
+      enabled: true
+
+  # ---- Datadog path (uncomment + set DD_API_KEY to ship to Datadog) ----
+  # datadog:
+  #   api:
+  #     key: ${env:DD_API_KEY}
+  #     site: datadoghq.com
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug, prometheus]
+      # For Datadog: exporters: [debug, datadog]
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
+      # For Datadog: exporters: [debug, datadog]

@@ -1,0 +1,20 @@
+# Keyless OpenTelemetry Collector for the Bastion observability demo.
+#
+#   docker compose up        # starts the collector
+#   npm install && npm start # (in this folder) runs Bastion traffic and pushes OTLP
+#
+# Then watch metrics/traces stream in the collector logs, or scrape
+# http://localhost:8889/metrics for the Prometheus view. No API keys required.
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.123.0
+    command: ['--config=/etc/otel-collector-config.yaml']
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - '4317:4317' # OTLP gRPC
+      - '4318:4318' # OTLP HTTP
+      - '8889:8889' # Prometheus scrape endpoint
+    # environment:
+    #   DD_API_KEY: ${DD_API_KEY}   # only needed for the Datadog exporter
