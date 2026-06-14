@@ -7,12 +7,7 @@ import type { BackoffConfig } from './backoff';
 import type { BreakerConfig } from './breaker';
 import { TransactionConductor, type SendOptions, type SendResult } from './conductor';
 import { createEventBus, type BastionEvent, type BastionEventListener } from './events';
-import {
-  composeFeeOracles,
-  nativeFeeOracle,
-  staticFeeOracle,
-  type FeeOracle,
-} from './fees';
+import { composeFeeOracles, nativeFeeOracle, staticFeeOracle, type FeeOracle } from './fees';
 import type { HealthConfig } from './health';
 import { JitoSender, type JitoSenderConfig } from './jito';
 import {

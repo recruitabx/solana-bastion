@@ -119,7 +119,10 @@ describe('instrumentBastion: metrics', () => {
     // The observable gauge reports a score per endpoint when collected.
     const observed: { value: number; attributes?: OtelAttributes }[] = [];
     for (const callback of gauges['bastion.endpoint.health.score'] ?? []) {
-      callback({ observe: (value, attributes) => observed.push(attributes ? { attributes, value } : { value }) });
+      callback({
+        observe: (value, attributes) =>
+          observed.push(attributes ? { attributes, value } : { value }),
+      });
     }
     expect(observed.length).toBe(2);
     expect(observed.every((o) => o.value >= 0 && o.value <= 1)).toBe(true);

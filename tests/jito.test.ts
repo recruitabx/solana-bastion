@@ -12,11 +12,9 @@ afterEach(async () => {
   await cluster.close();
 });
 
-const FAKE_WIRE = Buffer.concat([
-  Buffer.from([1]),
-  Buffer.alloc(64, 5),
-  Buffer.from([0]),
-]).toString('base64');
+const FAKE_WIRE = Buffer.concat([Buffer.from([1]), Buffer.alloc(64, 5), Buffer.from([0])]).toString(
+  'base64',
+);
 
 describe('JitoSender', () => {
   it('defaults to the global block engine URL and exposes regional ones', () => {

@@ -51,9 +51,9 @@ export type WalletStandardWalletLike = Readonly<{
       string,
       | unknown
       | Readonly<{
-          signTransaction?: (...inputs: readonly SignTransactionInput[]) => Promise<
-            readonly Readonly<{ signedTransaction: Uint8Array }>[]
-          >;
+          signTransaction?: (
+            ...inputs: readonly SignTransactionInput[]
+          ) => Promise<readonly Readonly<{ signedTransaction: Uint8Array }>[]>;
         }>
     >
   >;
@@ -92,7 +92,11 @@ export function signerFromWalletStandardAccount(
   options: WalletStandardSignerOptions = {},
 ): TransactionModifyingSigner {
   const feature = wallet.features[SIGN_TRANSACTION_FEATURE] as
-    | { signTransaction?: (...inputs: readonly SignTransactionInput[]) => Promise<readonly { signedTransaction: Uint8Array }[]> }
+    | {
+        signTransaction?: (
+          ...inputs: readonly SignTransactionInput[]
+        ) => Promise<readonly { signedTransaction: Uint8Array }[]>;
+      }
     | undefined;
   const signTransaction = feature?.signTransaction;
   if (typeof signTransaction !== 'function') {

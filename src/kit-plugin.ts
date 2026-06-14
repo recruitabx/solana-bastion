@@ -35,7 +35,9 @@ export type ClientWithBastion = Readonly<{
  * the input client and provides `rpc`, `rpcSubscriptions`, and `bastion`.
  */
 export function bastionRpc(config: BastionConfig) {
-  return <TClient extends object>(client: TClient): Omit<TClient, keyof ClientWithBastion> & ClientWithBastion => {
+  return <TClient extends object>(
+    client: TClient,
+  ): Omit<TClient, keyof ClientWithBastion> & ClientWithBastion => {
     const bastion = createBastion(config);
     return extendClient(client, {
       bastion,

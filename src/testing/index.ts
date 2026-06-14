@@ -21,9 +21,4 @@ export {
   type MockTransactionRecord,
   type TransactionLandPolicy,
 } from './mock-cluster';
-export {
-  createSeededRandom,
-  NO_FAULTS,
-  type EndpointStats,
-  type FaultProfile,
-} from './scenario';
+export { createSeededRandom, NO_FAULTS, type EndpointStats, type FaultProfile } from './scenario';

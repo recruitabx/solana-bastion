@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  attemptSignal,
-  Deadline,
-  fullJitterDelayMs,
-  isAbortError,
-  sleep,
-} from '../src/backoff';
+import { attemptSignal, Deadline, fullJitterDelayMs, isAbortError, sleep } from '../src/backoff';
 
 describe('fullJitterDelayMs', () => {
   it('scales exponentially with the attempt number', () => {

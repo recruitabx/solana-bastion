@@ -73,7 +73,8 @@ export class JitoSender {
   }
 
   #signal(outer?: AbortSignal): AbortSignal {
-    return outer ? AbortSignal.any([outer, AbortSignal.timeout(this.timeoutMs)])
+    return outer
+      ? AbortSignal.any([outer, AbortSignal.timeout(this.timeoutMs)])
       : AbortSignal.timeout(this.timeoutMs);
   }
 

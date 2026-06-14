@@ -27,7 +27,10 @@ describe('createMockCluster', () => {
     cluster = await createMockCluster({ endpointCount: 2, slotMs: 0 });
     const [a, b] = cluster.urls;
     const blockhash = (await rpcCall(a!, 'getLatestBlockhash')) as {
-      result: { context: { slot: number }; value: { blockhash: string; lastValidBlockHeight: number } };
+      result: {
+        context: { slot: number };
+        value: { blockhash: string; lastValidBlockHeight: number };
+      };
     };
     expect(blockhash.result.value.blockhash).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
     expect(blockhash.result.value.lastValidBlockHeight).toBeGreaterThan(0);
@@ -135,20 +138,20 @@ describe('createMockCluster', () => {
 
   it('mock Jito accepts sends, tracks bundleOnly, and serves tip accounts', async () => {
     cluster = await createMockCluster({ endpointCount: 1, slotMs: 0 });
-    const tipAccounts = (await rpcCall(
-      `${cluster.jito.url}/api/v1/bundles`,
-      'getTipAccounts',
-    )) as { result: string[] };
+    const tipAccounts = (await rpcCall(`${cluster.jito.url}/api/v1/bundles`, 'getTipAccounts')) as {
+      result: string[];
+    };
     expect(tipAccounts.result).toHaveLength(8);
     expect(cluster.jito.tipAccounts).toEqual(tipAccounts.result);
 
     const wire = Buffer.concat([Buffer.from([1]), Buffer.alloc(64, 9), Buffer.from([0])]).toString(
       'base64',
     );
-    const sent = (await rpcCall(`${cluster.jito.url}/api/v1/transactions?bundleOnly=true`, 'sendTransaction', [
-      wire,
-      { encoding: 'base64' },
-    ])) as { result: string };
+    const sent = (await rpcCall(
+      `${cluster.jito.url}/api/v1/transactions?bundleOnly=true`,
+      'sendTransaction',
+      [wire, { encoding: 'base64' }],
+    )) as { result: string };
     cluster.ledger.advanceSlots(1);
     expect(cluster.ledger.transaction(sent.result)?.viaJito).toBe(true);
     expect(cluster.jito.stats()).toEqual({ sendTransactions: 1, bundleOnlySends: 1 });

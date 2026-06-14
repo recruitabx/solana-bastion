@@ -58,9 +58,9 @@ function mockWalletStandardWallet(keypair: KeyPairSigner): WalletStandardWalletL
           wallet.signCalls += 1;
           const outputs = [];
           for (const input of inputs) {
-            const transaction = decoder.decode(
-              input.transaction,
-            ) as Parameters<KeyPairSigner['signTransactions']>[0][number];
+            const transaction = decoder.decode(input.transaction) as Parameters<
+              KeyPairSigner['signTransactions']
+            >[0][number];
             const [signatures] = await keypair.signTransactions([transaction]);
             const signed: Transaction = {
               ...transaction,
@@ -139,17 +139,15 @@ describe('signerFromWalletAdapter (legacy)', () => {
       async signTransaction<T>(transaction: T): Promise<T> {
         this.signCalls += 1;
         const fake = transaction as unknown as FakeVersionedTransaction;
-        const decoded = decoder.decode(
-          fake.bytes,
-        ) as Parameters<KeyPairSigner['signTransactions']>[0][number];
+        const decoded = decoder.decode(fake.bytes) as Parameters<
+          KeyPairSigner['signTransactions']
+        >[0][number];
         const [signatures] = await keypair.signTransactions([decoded]);
         const signed: Transaction = {
           ...decoded,
           signatures: { ...decoded.signatures, ...signatures },
         };
-        return new FakeVersionedTransaction(
-          new Uint8Array(encoder.encode(signed)),
-        ) as unknown as T;
+        return new FakeVersionedTransaction(new Uint8Array(encoder.encode(signed))) as unknown as T;
       },
     };
   }

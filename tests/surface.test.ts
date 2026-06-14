@@ -79,7 +79,9 @@ describe('error taxonomy', () => {
   });
 
   it('stringifies bigint-bearing and circular on-chain errors safely', () => {
-    const withBigint = new TransactionFailedError('Sig111', { InstructionError: [0n, { Custom: 1n }] });
+    const withBigint = new TransactionFailedError('Sig111', {
+      InstructionError: [0n, { Custom: 1n }],
+    });
     expect(withBigint.message).toContain('Custom');
     const circular: Record<string, unknown> = {};
     circular['self'] = circular;
@@ -111,7 +113,12 @@ describe('subscription helpers', () => {
           })(),
       }),
     } as unknown as BastionRpcSubscriptions;
-    const outcome = await waitForSignatureViaWs(fake, 'Sig111', 'confirmed', new AbortController().signal);
+    const outcome = await waitForSignatureViaWs(
+      fake,
+      'Sig111',
+      'confirmed',
+      new AbortController().signal,
+    );
     expect(outcome).toEqual({ err: null });
   });
 

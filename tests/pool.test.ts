@@ -42,7 +42,11 @@ describe('EndpointPool construction', () => {
   it('derives ws URLs from http URLs', () => {
     const { bus } = capturingBus();
     const pool = new EndpointPool({
-      endpoints: ['http://a.local', 'https://b.local', { url: 'https://c.local', wsUrl: 'wss://w' }],
+      endpoints: [
+        'http://a.local',
+        'https://b.local',
+        { url: 'https://c.local', wsUrl: 'wss://w' },
+      ],
       bus,
     });
     expect(pool.endpoints[0]!.wsUrl).toBe('ws://a.local/');
@@ -53,9 +57,12 @@ describe('EndpointPool construction', () => {
 
 describe('selection strategies', () => {
   it('primary-with-failover preserves configured order', () => {
-    const { pool } = fakePool({ a: () => 1, b: () => 1, c: () => 1 }, {
-      strategy: 'primary-with-failover',
-    });
+    const { pool } = fakePool(
+      { a: () => 1, b: () => 1, c: () => 1 },
+      {
+        strategy: 'primary-with-failover',
+      },
+    );
     expect(pool.selectionOrder().map((e) => e.label)).toEqual(['a', 'b', 'c']);
   });
 
@@ -68,9 +75,12 @@ describe('selection strategies', () => {
   });
 
   it('lowest-latency prefers measured-fast endpoints, giving unmeasured ones first shot', () => {
-    const { pool } = fakePool({ a: () => 1, b: () => 1, c: () => 1 }, {
-      strategy: 'lowest-latency',
-    });
+    const { pool } = fakePool(
+      { a: () => 1, b: () => 1, c: () => 1 },
+      {
+        strategy: 'lowest-latency',
+      },
+    );
     const [a, b] = [pool.endpoints[0]!, pool.endpoints[1]!];
     pool.reportSuccess(a, 500);
     pool.reportSuccess(b, 20);

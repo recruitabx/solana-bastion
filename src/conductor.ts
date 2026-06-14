@@ -143,7 +143,11 @@ export type ConductorConfig = Readonly<{
   dontFrontAccount?: Address;
   /** Optional WS acceleration hook; never load-bearing. */
   wsConfirmationFactory?:
-    | ((signature: Signature, commitment: Commitment, abortSignal: AbortSignal) => Promise<{ err: unknown } | undefined>)
+    | ((
+        signature: Signature,
+        commitment: Commitment,
+        abortSignal: AbortSignal,
+      ) => Promise<{ err: unknown } | undefined>)
     | undefined;
   now?: () => number;
   random?: () => number;
@@ -224,9 +228,9 @@ export class TransactionConductor {
       }
 
       // ---- Build + lifetime --------------------------------------------------------------
-      const latest = await this.#config.rpc.getLatestBlockhash({ commitment }).send(
-        abortSignal ? { abortSignal } : undefined,
-      );
+      const latest = await this.#config.rpc
+        .getLatestBlockhash({ commitment })
+        .send(abortSignal ? { abortSignal } : undefined);
       const lastValidBlockHeight = latest.value.lastValidBlockHeight;
       const baseMessage = pipe(
         createTransactionMessage({ version: 0 }),

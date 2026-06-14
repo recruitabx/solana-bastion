@@ -31,7 +31,10 @@ export type OtelObservableGaugeLike = {
 };
 
 export type OtelMeterLike = {
-  createHistogram(name: string, options?: { description?: string; unit?: string }): OtelHistogramLike;
+  createHistogram(
+    name: string,
+    options?: { description?: string; unit?: string },
+  ): OtelHistogramLike;
   createCounter(name: string, options?: { description?: string; unit?: string }): OtelCounterLike;
   createObservableGauge(
     name: string,
@@ -212,7 +215,10 @@ export function instrumentBastion(
           tracked.span.end();
           txDuration?.record(event.at - tracked.startedAt, { route: tracked.route });
           txSpans.delete(event.txId);
-        } else if ((event.stage === 'failed' || event.stage === 'expired') && !isResignContinuation) {
+        } else if (
+          (event.stage === 'failed' || event.stage === 'expired') &&
+          !isResignContinuation
+        ) {
           tracked.span.setStatus({ code: SPAN_STATUS_ERROR, message: event.detail ?? event.stage });
           tracked.span.end();
           txSpans.delete(event.txId);

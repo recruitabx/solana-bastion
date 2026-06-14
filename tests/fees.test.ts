@@ -124,7 +124,9 @@ describe('composeFeeOracles', () => {
       estimateMicroLamportsPerCu: () => Promise.reject(new Error(`${name} broke`)),
     });
     const composed = composeFeeOracles([failing('one'), failing('two')]);
-    await expect(composed.estimateMicroLamportsPerCu({})).rejects.toThrow(/one broke; two: two broke/);
+    await expect(composed.estimateMicroLamportsPerCu({})).rejects.toThrow(
+      /one broke; two: two broke/,
+    );
   });
 
   it('caches estimates per accounts+level within the TTL', async () => {

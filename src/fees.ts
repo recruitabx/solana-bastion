@@ -44,11 +44,7 @@ const HELIUS_LEVELS: Record<PriorityLevel, string> = {
   max: 'UnsafeMax',
 };
 
-type FetchJson = (
-  url: string,
-  body: unknown,
-  abortSignal?: AbortSignal,
-) => Promise<unknown>;
+type FetchJson = (url: string, body: unknown, abortSignal?: AbortSignal) => Promise<unknown>;
 
 const defaultFetchJson: FetchJson = async (url, body, abortSignal) => {
   const init: RequestInit = {
@@ -118,9 +114,9 @@ export function heliusFeeOracle(
 /** The subset of the kit RPC surface the native oracle needs (keeps it easy to mock). */
 export type RecentPrioritizationFeesApi = Readonly<{
   getRecentPrioritizationFees(addresses?: readonly Address[]): {
-    send(options?: { abortSignal?: AbortSignal }): Promise<
-      readonly Readonly<{ prioritizationFee: bigint; slot: bigint }>[]
-    >;
+    send(options?: {
+      abortSignal?: AbortSignal;
+    }): Promise<readonly Readonly<{ prioritizationFee: bigint; slot: bigint }>[]>;
   };
 }>;
 
@@ -197,7 +193,9 @@ export function composeFeeOracles(
           cache.set(cacheKey, { at: now(), value });
           return value;
         } catch (error) {
-          failures.push(`${oracle.name}: ${error instanceof Error ? error.message : String(error)}`);
+          failures.push(
+            `${oracle.name}: ${error instanceof Error ? error.message : String(error)}`,
+          );
         }
       }
       throw new Error(`All fee oracles failed: ${failures.join('; ')}`);

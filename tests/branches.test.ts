@@ -51,7 +51,11 @@ describe('createBastion config variations', () => {
       health: { slotLagThreshold: 30 },
       breaker: { failureThreshold: 5 },
       commitment: 'processed',
-      fees: { oracle: heliusFeeOracle(cluster.urls[0]!), minMicroLamports: 1n, maxMicroLamports: 10n },
+      fees: {
+        oracle: heliusFeeOracle(cluster.urls[0]!),
+        minMicroLamports: 1n,
+        maxMicroLamports: 10n,
+      },
       jito: { url: cluster.jito.url },
       subscriptions: true,
       onEvent: () => {},
@@ -74,9 +78,9 @@ describe('createBastion config variations', () => {
     const bastion = createBastion({ endpoints: cluster.urls, jito: false });
     expect(bastion.rpcSubscriptions()).toBeDefined();
 
-    const client = (await import('@solana/kit')).createClient().use(
-      bastionRpc({ endpoints: cluster.urls, jito: false, subscriptions: false }),
-    );
+    const client = (await import('@solana/kit'))
+      .createClient()
+      .use(bastionRpc({ endpoints: cluster.urls, jito: false, subscriptions: false }));
     expect(client.rpcSubscriptions).toBeDefined();
   });
 });
@@ -240,7 +244,15 @@ describe('otel without meter or health', () => {
     );
     bus.emit({ type: 'tx:stage', stage: 'built', txId: 't1', at: 1 });
     bus.emit({ type: 'tx:stage', stage: 'confirmed', txId: 't1', slot: 5n, at: 2 });
-    bus.emit({ type: 'request:retry', method: 'getSlot', endpoint: 'a', attempt: 0, delayMs: 1, reason: 'network', at: 3 });
+    bus.emit({
+      type: 'request:retry',
+      method: 'getSlot',
+      endpoint: 'a',
+      attempt: 0,
+      delayMs: 1,
+      reason: 'network',
+      at: 3,
+    });
     instrumentation.dispose();
     expect(spans).toContain('built');
   });
@@ -252,11 +264,9 @@ describe('jito sender with caller abort signals', () => {
     const controller = new AbortController();
     const accounts = await sender.getTipAccounts(controller.signal);
     expect(accounts).toHaveLength(8);
-    const wire = Buffer.concat([
-      Buffer.from([1]),
-      Buffer.alloc(64, 6),
-      Buffer.from([0]),
-    ]).toString('base64');
+    const wire = Buffer.concat([Buffer.from([1]), Buffer.alloc(64, 6), Buffer.from([0])]).toString(
+      'base64',
+    );
     const signature = await sender.sendTransaction(wire, { abortSignal: controller.signal });
     expect(signature.length).toBeGreaterThan(30);
   });

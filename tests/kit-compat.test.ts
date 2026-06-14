@@ -109,12 +109,14 @@ describe('unmodified kit user code over Bastion', () => {
 
 describe('kit 6 client/plugin model', () => {
   it('installs rpc + bastion on a kit client via .use()', async () => {
-    const client = createClient().use(bastionRpc({
-      endpoints: cluster.urls,
-      hedging: { enabled: false },
-      jito: false,
-      subscriptions: false,
-    }));
+    const client = createClient().use(
+      bastionRpc({
+        endpoints: cluster.urls,
+        hedging: { enabled: false },
+        jito: false,
+        subscriptions: false,
+      }),
+    );
     const slot = await client.rpc.getSlot().send();
     expect(slot).toBeGreaterThan(0n);
     expect(client.bastion.health().endpoints.length).toBe(3);

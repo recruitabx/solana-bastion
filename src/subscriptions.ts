@@ -18,7 +18,9 @@ export type BastionRpcSubscriptions = ReturnType<typeof createSolanaRpcSubscript
  * URL. Returns undefined when none does. Call again after a failure to rotate onto the
  * current-best endpoint.
  */
-export function createBastionRpcSubscriptions(pool: EndpointPool): BastionRpcSubscriptions | undefined {
+export function createBastionRpcSubscriptions(
+  pool: EndpointPool,
+): BastionRpcSubscriptions | undefined {
   const candidates = [...pool.selectionOrder(), ...pool.endpoints].filter(
     (endpoint) => endpoint.wsUrl !== undefined,
   );
@@ -40,9 +42,12 @@ export async function waitForSignatureViaWs(
 ): Promise<{ err: unknown } | undefined> {
   try {
     const notifications = await subscriptions
-      .signatureNotifications(signature as Parameters<typeof subscriptions.signatureNotifications>[0], {
-        commitment,
-      })
+      .signatureNotifications(
+        signature as Parameters<typeof subscriptions.signatureNotifications>[0],
+        {
+          commitment,
+        },
+      )
       .subscribe({ abortSignal });
     for await (const notification of notifications) {
       return { err: notification.value.err };

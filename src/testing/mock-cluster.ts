@@ -574,9 +574,7 @@ class JitoServer {
       // Mirrors Jito's tip floor API shape (SOL-denominated percentiles).
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(
-        JSON.stringify([
-          { landed_tips_25th_percentile: 1e-6, landed_tips_50th_percentile: 3e-6 },
-        ]),
+        JSON.stringify([{ landed_tips_25th_percentile: 1e-6, landed_tips_50th_percentile: 3e-6 }]),
       );
       return;
     }
@@ -599,8 +597,7 @@ class JitoServer {
     if (parsed.method === 'sendTransaction') {
       if (this.#failure === 'hang') return;
       if (typeof this.#failure === 'number') {
-        const headers: Record<string, string> =
-          this.#failure === 429 ? { 'retry-after': '1' } : {};
+        const headers: Record<string, string> = this.#failure === 429 ? { 'retry-after': '1' } : {};
         response.writeHead(this.#failure, headers);
         response.end('Injected Jito failure');
         return;

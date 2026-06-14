@@ -114,8 +114,7 @@ function slotOfEnvelope(envelope: unknown): bigint | undefined {
 function rpcErrorCodeOfEnvelope(envelope: unknown): number | undefined {
   if (envelope === null || typeof envelope !== 'object') return undefined;
   const error = (envelope as { error?: unknown }).error;
-  if (error === null || typeof error === 'undefined' || typeof error !== 'object')
-    return undefined;
+  if (error === null || typeof error === 'undefined' || typeof error !== 'object') return undefined;
   const code = (error as { code?: unknown }).code;
   if (typeof code === 'number') return code;
   if (typeof code === 'bigint') return Number(code);

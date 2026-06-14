@@ -50,7 +50,9 @@ export class RateLimitedError extends BastionError {
     super(
       'RATE_LIMITED',
       `All endpoints are rate-limiting ${method}${
-        retryAfterMs !== undefined ? `; earliest cooldown ends in ~${Math.ceil(retryAfterMs)}ms` : ''
+        retryAfterMs !== undefined
+          ? `; earliest cooldown ends in ~${Math.ceil(retryAfterMs)}ms`
+          : ''
       }. Respecting server cooldowns instead of retrying immediately. ` +
         `Add endpoints with higher rate limits or spread the load further.`,
     );

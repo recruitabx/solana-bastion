@@ -1,10 +1,6 @@
 ﻿import { describe, expect, it } from 'vitest';
 
-import {
-  AllEndpointsFailedError,
-  DeadlineExceededError,
-  RateLimitedError,
-} from '../src/errors';
+import { AllEndpointsFailedError, DeadlineExceededError, RateLimitedError } from '../src/errors';
 import { HttpResponseError, MalformedResponseError } from '../src/http';
 import { createBastionTransport } from '../src/transport';
 import {

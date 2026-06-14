@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { meetsCommitment, watchConfirmation, type ConfirmationRpc } from '../src/confirm';
 import { TransactionExpiredError, TransactionFailedError } from '../src/errors';
 
-const SIG = 'BastionTestSignature1111111111111111111111111111111111111111111111111111111111111111888' as Signature;
+const SIG =
+  'BastionTestSignature1111111111111111111111111111111111111111111111111111111111111111888' as Signature;
 
 type ScriptedStatus = { confirmationStatus: string | null; err: unknown; slot: bigint } | null;
 
@@ -41,7 +42,11 @@ describe('meetsCommitment', () => {
 describe('watchConfirmation', () => {
   it('resolves once the status reaches the wanted commitment', async () => {
     const rpc = scriptedRpc(
-      [null, { confirmationStatus: 'processed', err: null, slot: 50n }, { confirmationStatus: 'confirmed', err: null, slot: 50n }],
+      [
+        null,
+        { confirmationStatus: 'processed', err: null, slot: 50n },
+        { confirmationStatus: 'confirmed', err: null, slot: 50n },
+      ],
       () => 10n,
     );
     const outcome = await watchConfirmation({
@@ -144,7 +149,10 @@ describe('watchConfirmation', () => {
   });
 
   it('rescues a transaction that lands exactly at expiry (grace check)', async () => {
-    const statuses: ScriptedStatus[] = [null, { confirmationStatus: 'confirmed', err: null, slot: 42n }];
+    const statuses: ScriptedStatus[] = [
+      null,
+      { confirmationStatus: 'confirmed', err: null, slot: 42n },
+    ];
     let call = 0;
     const rpc: ConfirmationRpc = {
       getSignatureStatuses: () => ({
@@ -163,10 +171,7 @@ describe('watchConfirmation', () => {
   });
 
   it('uses a WS notification to short-circuit straight to a verification poll', async () => {
-    const rpc = scriptedRpc(
-      [{ confirmationStatus: 'confirmed', err: null, slot: 5n }],
-      () => 10n,
-    );
+    const rpc = scriptedRpc([{ confirmationStatus: 'confirmed', err: null, slot: 5n }], () => 10n);
     const outcome = await watchConfirmation({
       rpc,
       signature: SIG,
