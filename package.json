@@ -64,6 +64,7 @@
     "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.ts\"",
     "demo:chaos": "npm run build && node dist/cli/index.js chaos",
+    "bench": "npm run build && node scripts/benchmark.mjs",
     "doctor": "npm run build && node dist/cli/index.js doctor",
     "monitor": "npm run build && node dist/cli/index.js monitor"
   },

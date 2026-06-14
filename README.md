@@ -3,7 +3,7 @@
 **Systems-grade RPC and transaction resilience for Solana.** Built on `@solana/web3.js` v2 -
 now [`@solana/kit`](https://github.com/anza-xyz/kit).
 
-![tests](https://img.shields.io/badge/tests-203%20passing-3fb950)
+![tests](https://img.shields.io/badge/tests-213%20passing-3fb950)
 ![coverage](https://img.shields.io/badge/coverage-%E2%89%A590%25-3fb950)
 ![kit](https://img.shields.io/badge/%40solana%2Fkit-6.9-58a6ff)
 ![license](https://img.shields.io/badge/license-MIT-blue)
@@ -62,6 +62,29 @@ Representative run (`--seed 42 --duration 15`, fully reproducible):
 The fault injection is the only thing simulated; the comparison is real, and the harness that
 powers it ships as a public export (`solana-bastion/testing`) so you can point it at your own
 dApp. `bastion chaos` refuses any non-localhost target by construction.
+
+Run it across many seeds yourself with `npm run bench` - the committed [BENCHMARK.md](BENCHMARK.md)
+shows naive **60%** vs Bastion **100%** mean transaction landing across 5 seeds.
+
+## Durable nonce: transactions that never expire
+
+Blockhash transactions die in ~60-90 seconds - during congestion, often before they land. Bastion
+supports **durable nonces**, which remove the clock entirely: the transaction stays valid until
+the on-chain nonce advances (which, for your own fee payer, happens exactly when it lands), so
+Bastion rebroadcasts the identical bytes until it does, and **exactly one copy can ever land**.
+
+```ts
+const result = await bastion.sendTransaction(instructions, {
+  signer,
+  durableNonce: { nonceAccountAddress }, // create the nonce account once, reuse forever
+});
+// result.lifetime === 'durable-nonce' — no expiry, no re-sign, no double-send window
+```
+
+This is the gold standard for must-land transactions (treasury ops, liquidations). The test suite
+proves it: under conditions where a blockhash transaction provably expires, the durable-nonce
+transaction keeps going and lands exactly once - demonstrated deterministically, not staged. See
+[DESIGN.md](DESIGN.md#durable-nonce-removing-the-clock).
 
 ## Bounty requirements → where they live
 
@@ -144,7 +167,12 @@ as a failure or tripping the breaker. See [`src/breaker.ts`](src/breaker.ts).
 it does one final grace-check (statuses lag height by a beat) and then throws a typed
 `TransactionExpiredError`. With `resignOnExpiry: true` it rebuilds with a fresh blockhash and
 re-signs - and because that only happens *after* the previous transaction is proven un-landable,
-exactly one transaction lands. See [`src/confirm.ts`](src/confirm.ts), [`src/conductor.ts`](src/conductor.ts).
+exactly one transaction lands. Or skip the clock entirely with `durableNonce` (above). See
+[`src/confirm.ts`](src/confirm.ts), [`src/conductor.ts`](src/conductor.ts), [`src/nonce.ts`](src/nonce.ts).
+
+For the full reasoning behind every mechanism - the failure taxonomy, the 429-vs-failure
+distinction, slot-lag detection, and the durable-nonce exactly-once argument - see
+**[DESIGN.md](DESIGN.md)**.
 
 **Jito fallback trade-off, made explicit.** With `route: 'jito-with-rpc-fallback'`, a block-engine
 timeout/429/5xx falls back to broadcasting the same signed tx over the RPC pool: delivery is

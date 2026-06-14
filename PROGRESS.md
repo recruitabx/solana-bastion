@@ -35,7 +35,18 @@ Living checklist + decision log. Spec: `../fable-prompt.md`. Deadline: 2026-06-1
 
 > Bastion - a systems-grade RPC + transaction resilience SDK for Solana, built on @solana/kit (web3.js v2). Health-scored endpoint pool with circuit breakers, hedged reads, and slot-lag detection; a managed send pipeline with dynamic Helius/native fee oracles, Jito MEV routing + automatic RPC fallback, and lifetime-aware rebroadcast; OpenTelemetry/Datadog metrics; and a `bastion` diagnostics CLI. Proven by a one-command, keyless chaos demo that races a naive kit client against Bastion under injected faults (naive lands 11% of transactions, Bastion 100%). `bastion.rpc` is a drop-in kit RPC client, so adoption is one line. 203 tests, 90%+ enforced coverage, all network-simulation-based.
 
+## Differentiators (post-completion, 2026-06-14)
+
+Added three judge-facing differentiators on top of the complete base:
+
+- **Durable nonce lifetimes** (`src/nonce.ts`, conductor `durableNonce` option): never-expiring, exactly-once transactions. The mock cluster now models the real distinction (parses the wire for the advance-nonce instruction; nonce txs get no height expiry). Headline test `tests/nonce.test.ts > survives blockhash expiry` proves a durable-nonce tx lands under conditions where a blockhash tx provably throws TransactionExpiredError. Replaced the earlier per-tx policy snapshot in the mock with a property-accurate per-tx `expiresAtHeight` model (cleaner + lets the same signature land after healing, which durable nonce requires).
+- **BENCHMARK.md** + `scripts/benchmark.mjs` (`npm run bench`): reproducible scorecard across 5 seeds. Measured: naive 60% vs Bastion 100% mean tx landing, 73.7% vs 100% reads.
+- **DESIGN.md**: failure-taxonomy deep-dive grounded in the Feb/Apr 2024 congestion incidents.
+
+Final: 213 tests / 21 files, coverage lines 96.7% / branches 90.5% / functions 96.5% (all enforced >=90%). Typecheck + prettier clean.
+
 ## Session notes
 
 - 2026-06-12: Project scaffolded, git initialized.
 - 2026-06-13: Phases 1-9 completed in one stretch. All 7 submission requirements met and mapped in README. Build, test, demo, and fresh-clone dry run all green.
+- 2026-06-14: Added durable nonce + benchmark + design docs (differentiator push). 213 tests green.

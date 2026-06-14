@@ -7,11 +7,13 @@ Bastion is a systems-grade RPC and transaction resilience layer for Solana dApps
 pool with circuit breakers, hedged reads, slot-lag detection, and automatic failover, then wraps
 transaction sending in a managed pipeline: simulate for compute units, price priority fees from
 external oracles (Helius) with on-chain fallback, route through Jito for MEV protection with
-automatic RPC fallback, rebroadcast until landing, and confirm. It exports RPC metrics and
-transaction traces to OpenTelemetry/Datadog, ships a diagnostics CLI (`doctor`, `monitor`,
-`chaos`), and proves itself with a one-command, keyless, side-by-side chaos demo against a mock
-cluster. The whole adoption cost is one line: `bastion.rpc` is a full kit RPC client. 203 tests,
-90%+ enforced coverage, all network-simulation-based.
+automatic RPC fallback, rebroadcast until landing, and confirm. It also supports **durable
+nonces** - transactions that never expire and land exactly once, the gold standard for
+must-land reliability. It exports RPC metrics and transaction traces to OpenTelemetry/Datadog,
+ships a diagnostics CLI (`doctor`, `monitor`, `chaos`), and proves itself with a one-command,
+keyless, side-by-side chaos demo against a mock cluster. The whole adoption cost is one line:
+`bastion.rpc` is a full kit RPC client. 213 tests, 90%+ enforced coverage, all
+network-simulation-based.
 
 ## Judge runbook (5 commands, ~5 minutes, zero keys)
 
@@ -43,6 +45,16 @@ Optional, key-gated extras (documented, not on the critical path):
   `bastion.sendTransaction` spans into an OpenTelemetry Collector. Keyless; Datadog path documented.
 - `examples/wallet-demo` - `npm run dev` connects Phantom on devnet and sends through Bastion,
   with a "degrade an endpoint" toggle that makes failover visible in the UI.
+
+## Beyond the brief (differentiators)
+
+- **Durable nonce support** ([`src/nonce.ts`](src/nonce.ts), [`tests/nonce.test.ts`](tests/nonce.test.ts)):
+  never-expiring, exactly-once transactions - demonstrated deterministically by a test where a
+  blockhash transaction provably expires but the durable-nonce one lands.
+- **Reproducible benchmark** ([BENCHMARK.md](BENCHMARK.md), `npm run bench`): the naive-vs-Bastion
+  comparison aggregated across 5 seeds (naive 60% vs Bastion 100% mean tx landing), regenerable.
+- **Design deep-dive** ([DESIGN.md](DESIGN.md)): the failure taxonomy and the reasoning behind
+  every mechanism, grounded in the real Feb/Apr 2024 Solana congestion incidents.
 
 ## Requirement → proof
 
